@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Documents</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<%- include('partials/header') %>
+
+<div class="container">
+
+    <div class="card">
+
+        <h1>Documents</h1>
+
+        <ul>
+
+            <% docs.forEach(doc => { %>
+
+                <li>
+
+                    <strong>
+                        <%= doc.name %>
+
+                    <a href="/documents/<%= doc.id %>">
+                        View
+                    </a>
+                    
+                    <a href="/documents/<%= doc.id %>/download">
+                        Download
+                    </a>
+
+                </li>
+
+            <% }) %>
+
+        </ul>
+
+    </div>
+
+</div>
+ 
+<script src="/js/main.js"></script>
+ 
+</body>
+</html>

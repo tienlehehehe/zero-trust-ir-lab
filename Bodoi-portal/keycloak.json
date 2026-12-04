@@ -1,0 +1,10 @@
+{
+  "realm": "Bodoi-corp",
+  "auth-server-url": "http://localhost:8080/",
+  "ssl-required": "external",
+  "resource": "Bodoi-portal",
+  "credentials": {
+    "secret": "mLtkh3y46HtVWP3pbX0g4BxO5eSwcN5mdvQiGdje7ETwuDBZ3CfFqEY1qFuOZACRg7K7Md3QDRv5rjB4682Whu"
+  },
+  "confidential-port": 0
+}

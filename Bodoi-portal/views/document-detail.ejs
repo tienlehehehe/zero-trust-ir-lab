@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title><%= document.name %></title>
+
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<div class="container">
+
+    <div class="card">
+
+        <h1>
+            <%= document.name %>
+        </h1>
+
+        <p>
+            Department:
+            <strong>
+                <%= document.department %>
+            </strong>
+        </p>
+
+        <hr>
+
+        <pre>
+<%= document.content %>
+        </pre>
+
+        <br>
+
+        <a href="/documents" class="btn">
+            Back
+        </a>
+
+    </div>
+
+</div>
+
+</body>
+</html>

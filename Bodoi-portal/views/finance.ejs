@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>FINANCE Portal</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<div class="container">
+
+    <div class="card">
+
+        <h1>Finance Department</h1>
+
+        <p>
+            Welcome to the Finance department area.
+        </p>
+
+        <ul>
+            <li>Budget Reports</li>
+            <li>Revenue Dashboard</li>
+            <li>Cost Analysis</li>
+            <li>Financial Statements</li>
+        </ul>
+
+        <% if (remoteData) { %>
+            <div class="service-meta">
+                <span><strong>Service:</strong> <%= remoteData.service %></span>
+                <span><strong>JTI:</strong> <code class="jti-code"><%= remoteData.jti %></code></span>
+            </div>
+
+            <ul class="record-list">
+                <% (remoteData.items || []).forEach((item) => {
+                    const parts = String(item).split('|').map((s) => s.trim());
+                %>
+                    <li class="record-item">
+                        <% if (parts.length >= 3) { %>
+                            <span class="record-id"><%= parts[0] %></span>
+                            <span class="record-sep">|</span>
+                            <span><%= parts[1] %></span>
+                            <span class="record-dept"><%= parts[2] %></span>
+                        <% } else { %>
+                            <span><%= item %></span>
+                        <% } %>
+                    </li>
+                <% }) %>
+            </ul>
+        <% } else { %>
+            <p class="service-empty">No live data received from Finance service.</p>
+        <% } %>
+
+        <a href="/" class="btn">
+            Home
+        </a>
+
+    </div>
+
+</div>
+
+</body>
+</html>

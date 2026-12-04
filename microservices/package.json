@@ -1,0 +1,15 @@
+{
+  "name": "microservices",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "npm run start:hr & npm run start:finance & npm run start:it & wait",
+    "start:hr": "SERVICE_NAME=hr-service LOG_DIR=./logs node hr-service/server.js",
+    "start:finance": "SERVICE_NAME=finance-service LOG_DIR=./logs node finance-service/server.js",
+    "start:it": "SERVICE_NAME=it-service LOG_DIR=./logs node it-service/server.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "winston": "^3.19.0"
+  }
+}

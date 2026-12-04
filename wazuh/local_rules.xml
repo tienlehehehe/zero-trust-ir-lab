@@ -1,0 +1,479 @@
+<!--
+  BODOI PORTAL - WAZUH RULES CHO 6 PLAYBOOK CSIRT
+  Vị trí: /var/ossec/etc/rules/bodoi_rules.xml
+
+  NGUYÊN TẮC THIẾT KẾ (để các rule không đè nhau):
+  1. Mỗi nguồn log có một rule gốc level 0 (110001 đến 110004). Rule lá chỉ khác nhau theo
+     event hoặc statusCode nên loại trừ nhau. Riêng nhóm download xếp nặng trước, nhẹ sau.
+  2. Rule lá gắn nhiều group. Group "lớp sự kiện" (bodoi_authfail, bodoi_download...) dùng để đếm.
+     Group playbook_* dùng để lọc alert theo playbook. Một event thuộc nhiều playbook
+     bằng cách gắn nhiều group, không cần nhiều rule cùng khớp.
+  3. Rule tương quan là con của rule lá. Với cùng một cha, chỉ rule con ĐẦU TIÊN khớp được bắn.
+     Vì vậy file xếp PHẦN 2 (chuỗi, mức cao) trước PHẦN 3 (ngưỡng, mức thấp hơn).
+  4. Rule đếm theo group luôn dùng cặp if_group + if_matched_group cùng một group.
+     Mỗi rule đếm chỉ dùng một nguồn log, vì audit.json và http.log cùng ghi một request.
+  5. Tên group không chứa nhau, vì if_matched_group so khớp theo chuỗi con.
+  6. Level 2 nghĩa là chỉ theo dõi để tương quan, không ghi alert (log_alert_level mặc định 3).
+
+  NGƯỠNG MẶC ĐỊNH (chỉnh theo thực tế, sau đó kiểm tra bằng wazuh-logtest):
+    110100 brute force            : 5 LOGIN_ERROR / 120s / cùng username
+    110200-110202 đổi IP, UA      : trong 1800s / cùng sessionId
+    110204 http 401               : 3 lần / 120s / cùng sessionId
+    110300 leo quyền lặp lại      : 3 lần / 180s / cùng sub
+    110400 truy cập trái phép     : 4 lần / 300s / cùng sub
+    110500 tải tài liệu nhạy cảm  : 3 lần / 300s / cùng sub
+    110501 tải nhiều tài liệu     : 5 lần / 120s / cùng sub
+    110084 quét nhiều khu vực     : 4 path khác nhau / 180s / cùng sub
+    Download lớn                  : responseBytes từ 6 chữ số trở lên (tức từ 100000 byte)
+    Tài liệu nhạy cảm             : documentId 2 và 3 (Salary Policy, Financial Report)
+-->
+
+<group name="bodoi_portal,">
+
+  <!-- ===================================================================== -->
+  <!-- PHẦN 1: CHUẨN HÓA SỰ KIỆN (rule gốc và rule lá)                       -->
+  <!-- ===================================================================== -->
+
+  <!-- Rule gốc: lateral đặt trước audit để audit không nuốt event lateral -->
+  <rule id="110001" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="loggerName">^org.keycloak.events$</field>
+    <description>Bodoi: Keycloak user event (base).</description>
+    <group>keycloak_log,</group>
+  </rule>
+  <rule id="110002" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="event">^LATERAL_SERVICE_ACCESS$</field>
+    <description>Bodoi: lateral.json event (base).</description>
+    <group>lateral_log,</group>
+  </rule>
+
+  <rule id="110003" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="logType">^http$</field>
+    <description>Bodoi: http.log event (base).</description>
+    <group>http_log,</group>
+  </rule>
+
+  <rule id="110004" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="appService" type="pcre2">.+</field>
+    <field name="event" type="pcre2">^[A-Z][A-Z_]+$</field>
+    <description>Bodoi: audit.json event (base).</description>
+    <group>audit_log,</group>
+  </rule>
+
+  <!-- ---------------- Keycloak (cần decoder bodoi_decoders.xml) ---------------- -->
+
+  <rule id="110010" level="5">
+    <if_sid>110001</if_sid>
+    <field name="message" type="pcre2">type="LOGIN_ERROR"</field>
+    <description>Bodoi: Keycloak LOGIN_ERROR for $(username)from $(kc_ip), error=$(kc_error)</description>
+    <group>bodoi_authfail,playbook_compromise,</group>
+  </rule>
+
+  <rule id="110011" level="6">
+    <if_sid>110001</if_sid>
+    <field name="message" type="pcre2">type="(?:CODE_TO_TOKEN|REFRESH_TOKEN|VALIDATE_ACCESS_TOKEN|INTROSPECT_TOKEN|USER_INFO_REQUEST)_ERROR"</field>
+    <description>Bodoi: Keycloak token or session error $(kc_type) for $(username)from $(kc_ip), error=$(kc_error)</description>
+    <group>bodoi_tokenerr,playbook_hijack,</group>
+  </rule>
+
+  <rule id="110012" level="3">
+    <if_sid>110001</if_sid>
+    <description>Bodoi: other Keycloak WARN event $(kc_type) for $(username)</description>
+    <group>bodoi_kcother,</group>
+  </rule>
+
+  <!-- ---------------- audit.json: đăng nhập, khu vực, tài liệu ---------------- -->
+
+  <rule id="110020" level="3">
+    <if_sid>110004</if_sid>
+    <field name="event">^USER_LOGIN$</field>
+    <description>Bodoi: user $(username) logged in (ip=$(ip), sessionId=$(sessionId))</description>
+    <group>bodoi_loginok,</group>
+  </rule>
+
+  <rule id="110021" level="3">
+    <if_sid>110004</if_sid>
+    <field name="event">^USER_LOGOUT$</field>
+    <description>Bodoi: user $(username) logged out (sessionId=$(sessionId))</description>
+    <group>bodoi_logout,</group>
+  </rule>
+
+  <!-- Truy cập thành công vào Profile/HR/Finance/IT/Admin -->
+  <rule id="110022" level="3">
+    <if_sid>110004</if_sid>
+    <field name="event" type="pcre2">^(?:PROFILE|HR|FINANCE|IT|ADMIN)_ACCESS$</field>
+    <description>Bodoi: $(username) accessed area $(event) on $(path)</description>
+    <group>bodoi_zoneok,bodoi_zoneact,bodoi_resact,</group>
+  </rule>
+
+  <rule id="110023" level="3">
+    <if_sid>110004</if_sid>
+    <field name="event" type="pcre2">^(?:DOCUMENT_LIST_ACCESS|DOCUMENT_VIEW)$</field>
+    <description>Bodoi: $(username) $(event) on $(path)</description>
+    <group>bodoi_resact,</group>
+  </rule>
+
+  <!-- Download: nặng trước, nhẹ sau (4 rule anh em, rule đầu tiên khớp thắng) -->
+  <rule id="110030" level="10">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_DOWNLOAD$</field>
+    <field name="documentId" type="pcre2">^[23]$</field>
+    <field name="responseBytes" type="pcre2">^\d{6,}$</field>
+    <description>Bodoi: LARGE download of SENSITIVE document $(documentName) by $(username), $(responseBytes) bytes</description>
+    <group>bodoi_download,bodoi_dlsens,bodoi_dllarge,bodoi_risk,bodoi_resact,playbook_exfil,</group>
+  </rule>
+
+  <rule id="110031" level="8">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_DOWNLOAD$</field>
+    <field name="responseBytes" type="pcre2">^\d{6,}$</field>
+    <description>Bodoi: LARGE download of $(documentName) by $(username), $(responseBytes) bytes</description>
+    <group>bodoi_download,bodoi_dllarge,bodoi_risk,bodoi_resact,playbook_exfil,</group>
+  </rule>
+
+  <rule id="110032" level="4">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_DOWNLOAD$</field>
+    <field name="documentId" type="pcre2">^[23]$</field>
+    <description>Bodoi: download of sensitive document $(documentName) by $(username)</description>
+    <group>bodoi_download,bodoi_dlsens,bodoi_resact,</group>
+  </rule>
+
+  <rule id="110033" level="3">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_DOWNLOAD$</field>
+    <description>Bodoi: download of $(documentName) by $(username)</description>
+    <group>bodoi_download,bodoi_resact,</group>
+  </rule>
+
+  <!-- ---------------- audit.json: bị từ chối ---------------- -->
+
+  <!-- 401: thiếu hoặc hết hạn token. Không gắn bodoi_risk vì sub thường là null -->
+  <rule id="110040" level="6">
+    <if_sid>110004</if_sid>
+    <field name="event">^UNAUTHORIZED_ACCESS_ATTEMPT$</field>
+    <description>Bodoi: unauthorized (401) access attempt to $(path) by $(username), sessionId=$(sessionId)</description>
+    <group>bodoi_denial,bodoi_unauth401,</group>
+  </rule>
+
+  <!-- Leo quyền: ba rule anh em theo path, admin trước, finance sau, còn lại cuối -->
+  <rule id="110041" level="10">
+    <if_sid>110004</if_sid>
+    <field name="event">^PRIVILEGE_ESCALATION_ATTEMPT$</field>
+    <field name="path" type="pcre2">(?i)^/admin(?:[/?]|$)</field>
+    <description>Bodoi: PRIVILEGE ESCALATION attempt to ADMIN area by $(username) on $(path)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_zoneact,bodoi_privact,bodoi_resact,playbook_privesc,</group>
+  </rule>
+
+  <!-- Finance thuộc cả playbook leo quyền và truy cập trái phép theo bảng playbook -->
+  <rule id="110042" level="9">
+    <if_sid>110004</if_sid>
+    <field name="event">^PRIVILEGE_ESCALATION_ATTEMPT$</field>
+    <field name="path" type="pcre2">(?i)^/finance(?:[/?]|$)</field>
+    <description>Bodoi: privilege escalation attempt to FINANCE area by $(username) on $(path)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_zoneact,bodoi_privact,bodoi_unauthact,bodoi_resact,playbook_privesc,playbook_unauth,</group>
+  </rule>
+
+  <rule id="110043" level="7">
+    <if_sid>110004</if_sid>
+    <field name="event">^PRIVILEGE_ESCALATION_ATTEMPT$</field>
+    <description>Bodoi: unauthorized department area access by $(username) on $(path)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_zoneact,bodoi_privact,bodoi_unauthact,bodoi_resact,playbook_unauth,</group>
+  </rule>
+
+  <!-- ACCESS_DENIED (ánh xạ từ ROLE_VIOLATION): 403 trên route thường -->
+  <rule id="110044" level="6">
+    <if_sid>110004</if_sid>
+    <field name="event">^ACCESS_DENIED$</field>
+    <description>Bodoi: access denied (role violation) for $(username) on $(path)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_privact,bodoi_resact,playbook_privesc,</group>
+  </rule>
+
+  <rule id="110045" level="7">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_ACCESS_DENIED$</field>
+    <description>Bodoi: document access denied for $(username): $(resource)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_unauthact,bodoi_resact,playbook_unauth,</group>
+  </rule>
+
+  <rule id="110046" level="8">
+    <if_sid>110004</if_sid>
+    <field name="event">^DOCUMENT_DOWNLOAD_DENIED$</field>
+    <description>Bodoi: document DOWNLOAD denied for $(username): $(resource)</description>
+    <group>bodoi_denial,bodoi_risk,bodoi_unauthact,bodoi_resact,playbook_unauth,playbook_exfil,</group>
+  </rule>
+
+  <rule id="110047" level="4">
+    <if_sid>110004</if_sid>
+    <field name="event" type="pcre2">^DOCUMENT_(?:DOWNLOAD_)?NOT_FOUND$</field>
+    <description>Bodoi: $(username) requested unknown document ($(event)) on $(path)</description>
+    <group>bodoi_notfound,bodoi_resact,</group>
+  </rule>
+
+  <rule id="110048" level="5">
+    <if_sid>110004</if_sid>
+    <field name="event" type="pcre2">^DOCUMENT_(?:LIST_|DOWNLOAD_)?ERROR$</field>
+    <description>Bodoi: application error $(event) for $(username) on $(path)</description>
+    <group>bodoi_apperror,</group>
+  </rule>
+
+  <!-- ---------------- http.log ---------------- -->
+
+  <rule id="110050" level="5">
+    <if_sid>110003</if_sid>
+    <field name="statusCode">^401$</field>
+    <description>Bodoi: HTTP 401 on $(path) (sessionId=$(sessionId), ip=$(ip))</description>
+    <group>bodoi_http401,bodoi_httpreq,</group>
+  </rule>
+
+  <rule id="110051" level="5">
+    <if_sid>110003</if_sid>
+    <field name="statusCode">^403$</field>
+    <description>Bodoi: HTTP 403 on $(path) (sessionId=$(sessionId), ip=$(ip))</description>
+    <group>bodoi_http403,bodoi_httpreq,</group>
+  </rule>
+
+  <!-- Theo dõi mọi request có sessionId (level 2, không ghi alert) để phát hiện đổi IP/UA -->
+  <rule id="110052" level="2">
+    <if_sid>110003</if_sid>
+    <field name="sessionId" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: HTTP request tracked per session (sessionId=$(sessionId), ip=$(ip))</description>
+    <group>bodoi_httpreq,</group>
+  </rule>
+
+  <!-- ---------------- lateral.json ---------------- -->
+
+  <!-- Danh tính truyền bằng header không ký: có thể bị giả mạo -->
+  <rule id="110060" level="9">
+    <if_sid>110002</if_sid>
+    <field name="reason">^granted_header_simulation$</field>
+    <description>Bodoi: lateral access to $(targetService) granted by UNSIGNED header identity ($(username)), possible identity spoofing</description>
+    <group>bodoi_latact,bodoi_risk,bodoi_resact,playbook_lateral,</group>
+  </rule>
+
+  <!-- Bị chặn do thiếu role (danh tính xác định) -->
+  <rule id="110061" level="8">
+    <if_sid>110002</if_sid>
+    <field name="allowed">^false$</field>
+    <field name="reason" type="pcre2">^missing_role:</field>
+    <description>Bodoi: BLOCKED lateral access to $(targetService) by $(username), reason=$(reason)</description>
+    <group>bodoi_latact,bodoi_latdeny,bodoi_risk,bodoi_resact,playbook_lateral,</group>
+  </rule>
+
+  <!-- Bị chặn do không có token hợp lệ (danh tính ẩn danh) -->
+  <rule id="110062" level="7">
+    <if_sid>110002</if_sid>
+    <field name="allowed">^false$</field>
+    <description>Bodoi: BLOCKED anonymous lateral access to $(targetService) from $(ip), reason=$(reason)</description>
+    <group>bodoi_latanon,playbook_lateral,</group>
+  </rule>
+
+  <rule id="110063" level="3">
+    <if_sid>110002</if_sid>
+    <field name="allowed">^true$</field>
+    <description>Bodoi: lateral access $(sourceService) to $(targetService) by $(username)</description>
+    <group>bodoi_latact,</group>
+  </rule>
+
+
+  <!-- ===================================================================== -->
+  <!-- PHẦN 2: CHUỖI HÀNH VI VÀ TƯƠNG QUAN (mức cao, phải đứng trước PHẦN 3) -->
+  <!-- ===================================================================== -->
+
+  <!-- Playbook 1: hoạt động tài nguyên sau khi đăng nhập thành công hậu brute force -->
+  <rule id="110080" level="14" timeframe="900">
+    <if_group>bodoi_resact</if_group>
+    <if_matched_group>bodoi_acctcomp</if_matched_group>
+    <same_field>username</same_field>
+    <description>Bodoi: POST-COMPROMISE activity $(event) by $(username) after login that followed brute force</description>
+    <group>bodoi_postcomp,playbook_compromise,</group>
+  </rule>
+
+  <!-- Playbook 2: hoạt động tài nguyên sau khi phiên bị đổi IP hoặc UA -->
+  <rule id="110081" level="13" timeframe="900">
+    <if_group>bodoi_resact</if_group>
+    <if_matched_group>bodoi_hijackind</if_matched_group>
+    <same_field>sessionId</same_field>
+    <description>Bodoi: SESSION HIJACK follow-up: $(event) on sessionId $(sessionId) after session anomaly (user=$(username))</description>
+    <group>bodoi_hijackpost,playbook_hijack,</group>
+  </rule>
+
+  <!-- Liên playbook: nhiều chỉ báo rủi ro cùng một danh tính -->
+  <rule id="110082" level="13" frequency="4" timeframe="300">
+    <if_group>bodoi_risk</if_group>
+    <if_matched_group>bodoi_risk</if_matched_group>
+    <same_field>sub</same_field>
+    <field name="sub" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: HIGH-CONFIDENCE identity abuse, 4+ risk events in 300s for $(username) (sub=$(sub))</description>
+    <group>bodoi_highconf,</group>
+  </rule>
+
+  <!-- Playbook 3: bị từ chối rồi vào được đúng path đó (role có thể vừa bị nâng) -->
+  <rule id="110083" level="12" timeframe="900">
+    <if_group>bodoi_zoneok</if_group>
+    <if_matched_group>bodoi_privact</if_matched_group>
+    <same_field>sub</same_field>
+    <same_field>path</same_field>
+    <description>Bodoi: possible PRIVILEGE ESCALATION SUCCESS: $(username) reached $(path) after being denied there</description>
+    <group>bodoi_privsuccess,playbook_privesc,</group>
+  </rule>
+
+  <!-- Playbook 6: quét nhiều khu vực khác nhau trong thời gian ngắn -->
+  <rule id="110084" level="11" frequency="4" timeframe="180">
+    <if_group>bodoi_zoneact</if_group>
+    <if_matched_group>bodoi_zoneact</if_matched_group>
+    <same_field>sub</same_field>
+    <not_same_field>path</not_same_field>
+    <description>Bodoi: LATERAL MOVEMENT sweep, 4+ different areas touched in 180s by $(username), last=$(path)</description>
+    <group>bodoi_zonesweep,playbook_lateral,</group>
+  </rule>
+
+
+  <!-- ===================================================================== -->
+  <!-- PHẦN 3: NGƯỠNG THEO TỪNG PLAYBOOK                                     -->
+  <!-- ===================================================================== -->
+
+  <!-- ---------------- Playbook 1: Account Compromise ---------------- -->
+
+  <rule id="110100" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>110010</if_matched_sid>
+    <!--<same_field>username</same_field>-->
+    <description>Bodoi: Keycloak brute force, 5+ LOGIN_ERROR in 120s for $(username)from $(kc_ip)</description>
+    <group>bodoi_bruteforce,playbook_compromise,</group>
+  </rule>
+
+  <rule id="110101" level="13" timeframe="600">
+    <if_group>bodoi_loginok</if_group>
+    <if_matched_group>bodoi_bruteforce</if_matched_group>
+    <!--<same_field>username</same_field>-->
+    <description>Bodoi: ACCOUNT COMPROMISE: successful login for $(username) right after brute force (ip=$(ip))</description>
+    <group>bodoi_acctcomp,playbook_compromise,</group>
+  </rule>
+  
+  <!--update rule-->
+
+  <rule id="110024" level="8">
+    <if_sid>110004</if_sid>
+    <field name="event">LOGIN_CONTEXT_CHANGED$</field>
+    <description>Bodoi: login context changed ($(changed)) for $(username) from $(ip) (deviceFp=$(deviceFp), asn=$(asn))</description>
+    <group>bodoi_ctxchange,bodoi_risk,playbook_compromise,</group>
+  </rule>
+
+  <!-- ---------------- Playbook 2: Session Hijacking ---------------- -->
+  <!-- Chỉ so sánh http.log với http.log để IP cùng một cách lấy. Xếp cụ thể trước: IP+UA, IP, UA -->
+
+  <rule id="110200" level="12" timeframe="1800">
+    <if_group>bodoi_httpreq</if_group>
+    <if_matched_group>bodoi_httpreq</if_matched_group>
+    <same_field>sessionId</same_field>
+    <not_same_field>ip</not_same_field>
+    <not_same_field>userAgent</not_same_field>
+    <field name="sessionId" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: SESSION HIJACK: sessionId $(sessionId) used from new IP $(ip) AND new user agent</description>
+    <group>bodoi_hijackind,playbook_hijack,</group>
+  </rule>
+
+  <rule id="110201" level="9" timeframe="1800">
+    <if_group>bodoi_httpreq</if_group>
+    <if_matched_group>bodoi_httpreq</if_matched_group>
+    <same_field>sessionId</same_field>
+    <not_same_field>ip</not_same_field>
+    <field name="sessionId" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: possible session hijack: sessionId $(sessionId) used from new IP $(ip)</description>
+    <group>bodoi_hijackind,playbook_hijack,</group>
+  </rule>
+
+  <rule id="110202" level="7" timeframe="1800">
+    <if_group>bodoi_httpreq</if_group>
+    <if_matched_group>bodoi_httpreq</if_matched_group>
+    <same_field>sessionId</same_field>
+    <not_same_field>userAgent</not_same_field>
+    <field name="sessionId" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: user agent changed inside sessionId $(sessionId) (ip=$(ip))</description>
+    <group>bodoi_hijackind,playbook_hijack,</group>
+  </rule>
+
+  <rule id="110203" level="9" frequency="3" timeframe="120">
+    <if_matched_sid>110011</if_matched_sid>
+    <description>Bodoi: 3+ Keycloak token or session errors in 120s, possible token replay or revoked session reuse (last: $(kc_type), $(kc_error), user=$(username))</description>
+    <group>bodoi_tokenabuse,playbook_hijack,</group>
+  </rule>
+
+  <rule id="110204" level="8" frequency="3" timeframe="120">
+    <if_matched_sid>110050</if_matched_sid>
+    <same_field>sessionId</same_field>
+    <field name="sessionId" type="pcre2">^(?!null$).+</field>
+    <description>Bodoi: repeated HTTP 401 on sessionId $(sessionId), revoked or replayed token</description>
+    <group>bodoi_hijackind,playbook_hijack,</group>
+  </rule>
+
+  <!-- ---------------- Playbook 3: Privilege Escalation Attempt ---------------- -->
+
+  <rule id="110300" level="10" frequency="3" timeframe="180">
+    <if_group>bodoi_privact</if_group>
+    <if_matched_group>bodoi_privact</if_matched_group>
+    <same_field>sub</same_field>
+    <description>Bodoi: repeated privilege escalation attempts, 3+ in 180s by $(username), last=$(path)</description>
+    <group>bodoi_privrepeat,playbook_privesc,</group>
+  </rule>
+
+  <!-- ---------------- Playbook 4: Unauthorized Resource Access ---------------- -->
+
+  <rule id="110400" level="10" frequency="4" timeframe="300">
+    <if_group>bodoi_unauthact</if_group>
+    <if_matched_group>bodoi_unauthact</if_matched_group>
+    <same_field>sub</same_field>
+    <description>Bodoi: repeated unauthorized resource access, 4+ denials in 300s by $(username), last=$(event)</description>
+    <group>bodoi_unauthrepeat,playbook_unauth,</group>
+  </rule>
+
+  <rule id="110401" level="8" frequency="5" timeframe="120">
+    <if_group>bodoi_notfound</if_group>
+    <if_matched_group>bodoi_notfound</if_matched_group>
+    <same_field>sub</same_field>
+    <description>Bodoi: document ID enumeration, 5+ unknown document requests in 120s by $(username)</description>
+    <group>bodoi_enum,playbook_unauth,</group>
+  </rule>
+
+  <!-- ---------------- Playbook 5: Data Exfiltration ---------------- -->
+  <!-- 110500 (nhạy cảm, level cao) phải đứng trước 110501 (chung) -->
+
+  <rule id="110500" level="12" frequency="3" timeframe="300">
+    <if_group>bodoi_dlsens</if_group>
+    <if_matched_group>bodoi_dlsens</if_matched_group>
+    <same_field>sub</same_field>
+    <description>Bodoi: DATA EXFILTRATION: 3+ sensitive document downloads in 300s by $(username)</description>
+    <group>bodoi_exfilsens,playbook_exfil,</group>
+  </rule>
+
+  <rule id="110501" level="10" frequency="5" timeframe="120">
+    <if_group>bodoi_download</if_group>
+    <if_matched_group>bodoi_download</if_matched_group>
+    <same_field>sub</same_field>
+    <description>Bodoi: possible data exfiltration: 5+ document downloads in 120s by $(username)</description>
+    <group>bodoi_exfilburst,playbook_exfil,</group>
+  </rule>
+
+  <!-- ---------------- Playbook 6: Identity-based Lateral Movement ---------------- -->
+  <!-- 110084 (quét nhiều khu vực app) nằm ở PHẦN 2. 110600 phải đứng trước 110601 -->
+
+  <rule id="110600" level="11" frequency="3" timeframe="120">
+    <if_matched_sid>110061</if_matched_sid>
+    <same_field>sub</same_field>
+    <description>Bodoi: repeated BLOCKED lateral service access, 3+ in 120s by $(username), last target $(targetService)</description>
+    <group>bodoi_latburst,playbook_lateral,</group>
+  </rule>
+
+  <rule id="110601" level="9" frequency="3" timeframe="180">
+    <if_group>bodoi_latact</if_group>
+    <if_matched_group>bodoi_latact</if_matched_group>
+    <same_field>sub</same_field>
+    <not_same_field>targetService</not_same_field>
+    <description>Bodoi: identity $(username) touched 3+ different microservices in 180s, last target $(targetService)</description>
+    <group>bodoi_latsweep,playbook_lateral,</group>
+  </rule>
+
+</group>

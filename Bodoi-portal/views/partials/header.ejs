@@ -1,0 +1,49 @@
+<header>
+
+<nav>
+
+    <a href="/">Home</a>
+
+    <% if (!user) { %>
+        <a href="/login">Login</a>
+    <% } %>
+
+    <% if (user) { %>
+        <a href="/profile">Profile</a>
+        <a href="/documents">Documents</a>
+    <% } %>
+
+    <% if (hasAnyRole(['hr', 'admin'])) { %>
+        <a href="/hr">HR</a>
+    <% } %>
+
+    <% if (hasAnyRole(['finance', 'admin'])) { %>
+        <a href="/finance">Finance</a>
+    <% } %>
+
+    <% if (hasAnyRole(['it', 'admin'])) { %>
+        <a href="/it">IT</a>
+    <% } %>
+
+    <% if (hasRole('admin')) { %>
+        <a href="/admin">Admin</a>
+    <% } %>
+
+    <% if (user) { %>
+
+        <span style="margin-left:auto">
+            Welcome
+            <strong>
+                <%= user.username %>
+            </strong>
+        </span>
+
+        <a href="/signout">
+            Logout
+        </a>
+
+    <% } %>
+
+</nav>
+
+</header>
