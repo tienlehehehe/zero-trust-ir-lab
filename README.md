@@ -38,5 +38,3 @@ Xem hướng dẫn chi tiết từng thành phần tại file `README.md` bên t
 
 * Repo chỉ phục vụ mục đích học tập, nghiên cứu và thực nghiệm trên môi trường lab nội bộ.
 * Không commit file `.env`, mật khẩu thật, client secret thật, token nhạy cảm hoặc dữ liệu sản xuất lên repository.
-
-```
