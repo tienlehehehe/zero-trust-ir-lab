@@ -22,3 +22,8 @@ Tài liệu hướng dẫn tải và import file cấu hình realm **`Bodoi-corp
 * Kiểm tra **Users**, **Groups** và **Realm roles** xem các tài khoản, nhóm và vai trò mẫu đã được tạo đúng chưa.
 
 ```
+# Chạy Keycloak với output JSON
+./kc.sh start-dev \
+  --log="console,file" \
+  --log-file=/duong/dan/file/log \
+  --log-file-output=json
