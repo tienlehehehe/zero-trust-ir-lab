@@ -105,4 +105,4 @@ sudo systemctl status wazuh-agent
 
 4. **Kiểm tra trạng thái kết nối:** Mở **Wazuh Dashboard** trên máy Wazuh All-in-One và kiểm tra Agent đã chuyển sang trạng thái **Active** (hoặc xem `/var/ossec/logs/ossec.log` trên máy Agent nếu có lỗi kết nối/đăng ký).
 
-```
+
