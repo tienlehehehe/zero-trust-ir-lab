@@ -29,5 +29,3 @@ Khi chạy `npm start`, hệ thống sẽ khởi chạy đồng thời 3 service
 * **`it-service`:** cổng **`3003`** (`it-service/server.js`)
 
 Log của các service được ghi vào thư mục `./logs` (trong đó có `lateral.json`).
-
-```
