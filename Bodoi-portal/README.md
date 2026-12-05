@@ -69,5 +69,3 @@ npm run dev
 ```
 
 Sau khi khởi động thành công, truy cập ứng dụng tại `http://localhost:3000` (hoặc cổng bạn đã cấu hình ở `PORT`).
-
-```
